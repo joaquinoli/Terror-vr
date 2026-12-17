@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Granny VR – Las Tres Llaves</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #000; font-family: sans-serif; }
+  #hud { position: absolute; top: 10px; left: 10px; color: #fff;
+         background: rgba(0,0,0,0.6); padding: 8px 12px; border-radius: 6px;
+         z-index: 10; font-size: 14px; line-height: 1.4; }
+</style>
+</head>
+<body>
+<div id="hud">Cargando…</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+
+// ---------- SETUP ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x050510);
+scene.fog = new THREE.Fog(0x050510, 4, 22);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 100);
+camera.position.set(0, 1.6, 0);
+
+const rig = new THREE.Group();
+rig.add(camera);
+scene.add(rig);
+
+// ---------- LUCES ----------
+const ambient = new THREE.AmbientLight(0x223344, 0.35);
+scene.add(ambient);
+
+const roomLights = [];
+const lightPositions = [
+  [-8, 2.6, -3], [0, 2.6, -3], [8, 2.6, -3],
+  [-8, 2.6,  3], [0, 2.6,  3], [8, 2.6,  3]
+];
+for (const [x,y,z] of lightPositions) {
+  const l = new THREE.PointLight(0xff9966, 0.7, 9, 2);
+  l.position.set(x, y, z);
+  l.userData.base = 0.7;
+  l.userData.phase = Math.random() * Math.PI * 2;
+  scene.add(l);
+  roomLights.push(l);
+}
+
+// Linterna adherida a la cabeza
+const flashlight = new THREE.SpotLight(0xffeecc, 2.2, 14, Math.PI/6, 0.5, 1);
+flashlight.position.set(0, 0, 0);
+camera.add(flashlight);
+const fTarget = new THREE.Object3D();
+fTarget.position.set(0, 0, -1);
+camera.add(fTarget);
+flashlight.target = fTarget;
+
+// ---------- SUELO Y PAREDES ----------
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(24, 12),
+  new THREE.MeshLambertMaterial({ color: 0x3a2a1a })
+);
+floor.rotation.x = -Math.PI/2;
+scene.add(floor);
+
+const wallMat = new THREE.MeshLambertMaterial({ color: 0x4a3a2a });
+const walls = [];
+function addWall(x1, z1, x2, z2) {
+  const dx = x2-x1, dz = z2-z1;
+  const len = Math.hypot(dx, dz);
+  if (len < 0.01) return;
+  const m = new THREE.Mesh(new THREE.BoxGeometry(len, 3, 0.2), wallMat);
+  m.position.set((x1+x2)/2, 1.5, (z1+z2)/2);
+  m.rotation.y = -Math.atan2(dz, dx);
+  scene.add(m);
+  walls.push(m);
+}
+
+// Muros exteriores
+addWall(-12,-6, 12,-6); addWall(-12,6, 12,6);
+addWall(-12,-6, -12,6); addWall(12,-6, 12,6);
+
+// Muros verticales en x = -4 (con puertas en z=-3 y z=3)
+addWall(-4,-6, -4,-3.6); addWall(-4,-2.4, -4,0);
+addWall(-4, 0, -4, 2.4); addWall(-4, 3.6, -4, 6);
+
+// Muros verticales en x = 4
+addWall( 4,-6, 4,-3.6); addWall( 4,-2.4, 4,0);
+addWall( 4, 0, 4, 2.4); addWall( 4, 3.6, 4, 6);
+
+// Muros horizontales en z = 0 (con puertas en x=-8, 0, 8)
+addWall(-12, 0, -8.6, 0); addWall(-7.4, 0, -4, 0);
+addWall(-4, 0, -0.6, 0); addWall( 0.6, 0, 4, 0);
+addWall( 4, 0,  7.4, 0); addWall( 8.6, 0, 12, 0);
+
+// ---------- MOBILIARIO (simple) ----------
+const furnMat = new THREE.MeshLambertMaterial({ color: 0x2a1a10 });
+function addBox(x, y, z, w, h, d) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), furnMat);
+  m.position.set(x, y, z);
+  scene.add(m);
+  return m;
+}
+// Dormitorio
+addBox(-10.5, 0.3, -5, 2, 0.6, 1.5);   // cama
+addBox(-10.5, 0.65, -5, 0.8, 0.15, 1.2); // almohada
+// Baño
+addBox(10.5, 0.35, -5, 1.6, 0.7, 0.9);  // bañera
+// Cocina
+addBox(-8, 0.4, 4.5, 1.8, 0.8, 1.2);    // mesa
+// Sala
+addBox(0, 0.35, 5, 2.2, 0.7, 0.9);      // sofá
+// Trastero
+addBox(10.5, 0.8, 4.5, 1.5, 1.6, 0.4);  // estantería
+addBox(10.5, 0.8, 5.5, 1.5, 1.6, 0.4);
+
+// Cuadros (decoración barata)
+const picMat = new THREE.MeshBasicMaterial({ color: 0x550000 });
+function addPic(x, y, z, ry) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.2), picMat);
+  m.position.set(x, y, z);
+  m.rotation.y = ry;
+  scene.add(m);
+}
+addPic(-5, 2, -5.85, 0);
+addPic(5, 2, 5.85, Math.PI);
+addPic(-11.85, 2, -3, Math.PI/2);
+
+// ---------- LLAVES ----------
+const keyMat = new THREE.MeshBasicMaterial({ color: 0xffdd00 });
+function createKey() {
+  const g = new THREE.Group();
+  const h = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.025, 8, 16), keyMat);
+  h.rotation.x = Math.PI/2;
+  g.add(h);
+  const s = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.3, 0.04), keyMat);
+  s.position.y = -0.18;
+  g.add(s);
+  const t1 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.05, 0.04), keyMat);
+  t1.position.set(0.06, -0.27, 0);
+  g.add(t1);
+  const t2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.04), keyMat);
+  t2.position.set(0.05, -0.33, 0);
+  g.add(t2);
+  return g;
+}
+
+const keyPositions = [
+  new THREE.Vector3(-10, 0.9, -5),   // Dormitorio
+  new THREE.Vector3( 10, 0.7, -5),   // Baño
+  new THREE.Vector3( 10, 1.35, 4.5)  // Trastero (sobre estantería)
+];
+const keys = keyPositions.map((p, i) => {
+  const k = createKey();
+  k.position.copy(p);
+  k.userData.collected = false;
+  k.userData.baseY = p.y;
+  k.userData.phase = i * 2;
+  scene.add(k);
+  return k;
+});
+let keysCollected = 0;
+
+// ---------- MONSTRUO ----------
+function createMonster() {
+  const g = new THREE.Group();
+  const m = new THREE.MeshLambertMaterial({ color: 0x0a000a });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.4, 0.35), m);
+  body.position.y = 0.9; g.add(body);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), m);
+  head.position.y = 1.8; g.add(head);
+  const eyeM = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+  const e1 = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), eyeM);
+  e1.position.set(-0.09, 1.85, -0.21); g.add(e1);
+  const e2 = e1.clone(); e2.position.x = 0.09; g.add(e2);
+  const leg1 = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.9, 0.22), m);
+  leg1.position.set(-0.17, 0.45, 0); g.add(leg1);
+  const leg2 = leg1.clone(); leg2.position.x = 0.17; g.add(leg2);
+  const arm1 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.1, 0.18), m);
+  arm1.position.set(-0.45, 1.0, 0); g.add(arm1);
+  const arm2 = arm1.clone(); arm2.position.x = 0.45; g.add(arm2);
+  return g;
+}
+const monster = createMonster();
+monster.position.set(-8, 0, 3);
+scene.add(monster);
+
+const waypoints = [
+  [-8, 3], [-4, 3], [0, 3], [4, 3], [8, 3],
+  [8, 0], [8, -3], [4, -3], [0, -3], [-4, -3], [-8, -3], [-8, 0]
+];
+let wpIndex = 0;
+let monsterState = 'patrol';
+let lastSeen = -100;
+
+// ---------- AUDIO ----------
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+// Drone ambiental
+const ambOsc = audioCtx.createOscillator();
+ambOsc.type = 'sine'; ambOsc.frequency.value = 55;
+const ambGain = audioCtx.createGain(); ambGain.gain.value = 0.04;
+ambOsc.connect(ambGain); ambGain.connect(audioCtx.destination); ambOsc.start();
+
+// Gruñido del monstruo (volumen por distancia)
+const growlOsc = audioCtx.createOscillator();
+growlOsc.type = 'sawtooth'; growlOsc.frequency.value = 75;
+const growlFilt = audioCtx.createBiquadFilter();
+growlFilt.type = 'lowpass'; growlFilt.frequency.value = 220;
+const growlGain = audioCtx.createGain(); growlGain.gain.value = 0;
+growlOsc.connect(growlFilt); growlFilt.connect(growlGain);
+growlGain.connect(audioCtx.destination); growlOsc.start();
+
+function playScare() {
+  const now = audioCtx.currentTime;
+  const o = audioCtx.createOscillator();
+  o.type = 'sawtooth';
+  o.frequency.setValueAtTime(1600, now);
+  o.frequency.exponentialRampToValueAtTime(180, now + 0.45);
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.4, now);
+  g.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(now); o.stop(now + 0.55);
+
+  const bs = audioCtx.sampleRate * 0.3;
+  const buf = audioCtx.createBuffer(1, bs, audioCtx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < bs; i++) d[i] = (Math.random()*2-1) * Math.exp(-i/bs*6);
+  const n = audioCtx.createBufferSource(); n.buffer = buf;
+  const ng = audioCtx.createGain(); ng.gain.value = 0.3;
+  n.connect(ng); ng.connect(audioCtx.destination); n.start(now);
+}
+function playPickup() {
+  const now = audioCtx.currentTime;
+  [880, 1100, 1320].forEach((f, i) => {
+    const o = audioCtx.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0, now + i*0.08);
+    g.gain.linearRampToValueAtTime(0.2, now + i*0.08 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, now + i*0.08 + 0.3);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(now + i*0.08); o.stop(now + i*0.08 + 0.3);
+  });
+}
+function playDeath() {
+  const now = audioCtx.currentTime;
+  const o = audioCtx.createOscillator(); o.type = 'sawtooth';
+  o.frequency.setValueAtTime(420, now);
+  o.frequency.exponentialRampToValueAtTime(45, now + 1.4);
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.5, now);
+  g.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(now); o.stop(now + 1.4);
+}
+function playWin() {
+  const now = audioCtx.currentTime;
+  [523, 659, 784, 1047].forEach((f, i) => {
+    const o = audioCtx.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0, now + i*0.15);
+    g.gain.linearRampToValueAtTime(0.3, now + i*0.15 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + i*0.15 + 0.55);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(now + i*0.15); o.stop(now + i*0.15 + 0.55);
+  });
+}
+document.body.addEventListener('click', () => {
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+});
+
+// ---------- CONTROLADORES VR ----------
+const controllerModelFactory = new XRControllerModelFactory();
+const controllers = [];
+for (let i = 0; i < 2; i++) {
+  const c = renderer.xr.getController(i);
+  c.addEventListener('selectstart', () => onTrigger(i));
+  c.addEventListener('connected', e => { c.userData.inputSource = e.data; });
+  rig.add(c);
+
+  const grip = renderer.xr.getControllerGrip(i);
+  grip.add(controllerModelFactory.createControllerModel(grip));
+  rig.add(grip);
+
+  const ray = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0,0,0), new THREE.Vector3(0,0,-1)
+    ]),
+    new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 })
+  );
+  ray.scale.z = 5;
+  c.add(ray);
+  c.userData.ray = ray;
+  controllers.push(c);
+}
+
+// ---------- ESTADO ----------
+let gameState = 'playing'; // 'playing' | 'dead' | 'won'
+let deadTimer = 0;
+let scareZones = [
+  { x: -8, z: -3, r: 2.2, done: false },
+  { x:  0, z:  3, r: 2.2, done: false },
+  { x:  8, z:  3, r: 2.2, done: false }
+];
+
+const hud = document.getElementById('hud');
+function updateHud() {
+  hud.innerHTML = `Llaves: <b>${keysCollected}/3</b>`;
+}
+updateHud();
+
+// ---------- TELEPORT ----------
+function setPlayerPosition(x, z) {
+  const camPos = camera.getWorldPosition(new THREE.Vector3());
+  rig.position.x = x - (camPos.x - rig.position.x);
+  rig.position.z = z - (camPos.z - rig.position.z);
+}
+
+function getFloorHitFromController(controller) {
+  const origin = new THREE.Vector3().setFromMatrixPosition(controller.matrixWorld);
+  const dir = new THREE.Vector3(0, 0, -1).transformDirection(controller.matrixWorld);
+  if (dir.y >= -0.1) return null;
+  const t = -origin.y / dir.y;
+  if (t < 0 || t > 12) return null;
+  const hit = origin.clone().add(dir.clone().multiplyScalar(t));
+  // Bloqueo por pared
+  const wallRay = new THREE.Raycaster(origin, dir.clone().normalize(), 0.1, t - 0.1);
+  if (wallRay.intersectObjects(walls).length > 0) return null;
+  return hit;
+}
+
+function getKeyHitFromController(controller) {
+  const origin = new THREE.Vector3().setFromMatrixPosition(controller.matrixWorld);
+  const dir = new THREE.Vector3(0, 0, -1).transformDirection(controller.matrixWorld);
+  const ray = new THREE.Ray(origin, dir);
+  let best = null, bestDist = 6;
+  for (const k of keys) {
+    if (k.userData.collected) continue;
+    const p = k.getWorldPosition(new THREE.Vector3());
+    const cp = new THREE.Vector3();
+    ray.closestPointToPoint(p, cp);
+    if (cp.distanceTo(p) < 0.35) {
+      const d = origin.distanceTo(cp);
+      if (d < bestDist) { best = k; bestDist = d; }
+    }
+  }
+  return best;
+}
+
+function onTrigger(idx) {
+  if (gameState !== 'playing') return;
+  const c = controllers[idx];
+  const k = getKeyHitFromController(c);
+  if (k) { collectKey(k); return; }
+  const f = getFloorHitFromController(c);
+  if (f) { setPlayerPosition(f.x, f.z); hapticPulse(c, 0.4, 80); }
+}
+
+function collectKey(k) {
+  k.userData.collected = true;
+  scene.remove(k);
+  keysCollected++;
+  playPickup();
+  hapticPulse(controllers[0], 0.6, 150);
+  hapticPulse(controllers[1], 0.6, 150);
+  updateHud();
+  if (keysCollected >= 3) winGame();
+}
+
+function hapticPulse(c, intensity, duration) {
+  const src = c.userData.inputSource;
+  if (src && src.gamepad && src.gamepad.hapticActuators && src.gamepad.hapticActuators[0]) {
+    src.gamepad.hapticActuators[0].pulse(intensity, duration);
+  }
+}
+
+// ---------- SUSTOS ----------
+function spawnApparition() {
+  const camPos = camera.getWorldPosition(new THREE.Vector3());
+  const camDir = camera.getWorldDirection(new THREE.Vector3());
+  const p = camPos.clone().add(camDir.clone().multiplyScalar(2.2));
+  p.y = 1.5;
+
+  const g = new THREE.Group();
+  const m = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 });
+  const face = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 12), m);
+  face.position.y = 1.7; g.add(face);
+  const em = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  const e1 = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), em);
+  e1.position.set(-0.1, 1.72, -0.24); g.add(e1);
+  const e2 = e1.clone(); e2.position.x = 0.1; g.add(e2);
+  const mo = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.05, 0.05), em);
+  mo.position.set(0, 1.58, -0.26); g.add(mo);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.3, 0.15), m);
+  body.position.y = 0.9; g.add(body);
+  g.position.copy(p);
+  g.lookAt(camPos.x, p.y, camPos.z);
+  scene.add(g);
+
+  playScare();
+  hapticPulse(controllers[0], 1.0, 200);
+  hapticPulse(controllers[1], 1.0, 200);
+
+  // Flash rojo
+  const orig = ambient.color.getHex();
+  const oi = ambient.intensity;
+  ambient.color.setHex(0xff0000); ambient.intensity = 1.2;
+  setTimeout(() => { ambient.color.setHex(orig); ambient.intensity = oi; }, 200);
+
+  setTimeout(() => scene.remove(g), 700);
+}
+
+// ---------- MUERTE / RESPAWN / VICTORIA ----------
+function onPlayerCaught() {
+  if (gameState !== 'playing') return;
+  gameState = 'dead';
+  deadTimer = 2.2;
+  playDeath();
+  hapticPulse(controllers[0], 1.0, 500);
+  hapticPulse(controllers[1], 1.0, 500);
+
+  const orig = ambient.color.getHex();
+  const oi = ambient.intensity;
+  ambient.color.setHex(0xff0000); ambient.intensity = 1.6;
+  flashlight.intensity = 0;
+  setTimeout(() => {
+    ambient.color.setHex(orig); ambient.intensity = oi;
+    flashlight.intensity = 2.2;
+  }, 1500);
+}
+
+function respawn() {
+  setPlayerPosition(0, -3);
+  monster.position.set(-8, 0, 3);
+  wpIndex = 0;
+  monsterState = 'patrol';
+  lastSeen = -100;
+  gameState = 'playing';
+}
+
+function winGame() {
+  gameState = 'won';
+  playWin();
+  const canvas = document.createElement('canvas');
+  canvas.width = 512; canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#001100'; ctx.fillRect(0,0,512,256);
+  ctx.fillStyle = '#00ff88';
+  ctx.font = 'bold 56px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('¡ESCAPASTE!', 256, 110);
+  ctx.fillStyle = '#ffffff'; ctx.font = '30px sans-serif';
+  ctx.fillText('3 llaves encontradas', 256, 175);
+  const tex = new THREE.CanvasTexture(canvas);
+  const plane = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.2, 1.1),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true })
+  );
+  const camPos = camera.getWorldPosition(new THREE.Vector3());
+  const camDir = camera.getWorldDirection(new THREE.Vector3());
+  plane.position.copy(camPos).add(camDir.multiplyScalar(2));
+  plane.lookAt(camPos);
+  scene.add(plane);
+}
+
+// ---------- DESKTOP FALLBACK ----------
+const keyInput = {};
+window.addEventListener('keydown', e => keyInput[e.code] = true);
+window.addEventListener('keyup', e => keyInput[e.code] = false);
+document.body.addEventListener('click', () => {
+  if (!renderer.xr.isPresenting && document.pointerLockElement !== document.body) {
+    document.body.requestPointerLock();
+  }
+});
+document.addEventListener('mousemove', e => {
+  if (document.pointerLockElement === document.body && !renderer.xr.isPresenting) {
+    rig.rotation.y -= e.movementX * 0.002;
+    camera.rotation.x -= e.movementY * 0.002;
+    camera.rotation.x = Math.max(-Math.PI/2, Math.min(Math.PI/2, camera.rotation.x));
+  }
+});
+
+// ---------- LOOP ----------
+const clock = new THREE.Clock();
+let snapTurnCooldown = 0;
+
+function update() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.getElapsedTime();
+
+  // Parpadeo luces
+  for (const l of roomLights) {
+    const f = 0.7 + Math.sin(t * 11 + l.userData.phase) * 0.15 + (Math.random() - 0.5) * 0.1;
+    l.intensity = l.userData.base * f;
+  }
+
+  // Animar llaves
+  for (const k of keys) {
+    if (k.userData.collected) continue;
+    k.rotation.y = t * 1.5 + k.userData.phase;
+    k.position.y = k.userData.baseY + Math.sin(t * 2 + k.userData.phase) * 0.06;
+  }
+
+  if (gameState === 'dead') {
+    deadTimer -= dt;
+    if (deadTimer <= 0) respawn();
+    renderer.render(scene, camera);
+    return;
+  }
+  if (gameState === 'won') {
+    renderer.render(scene, camera);
+    return;
+  }
+
+  // Posición del jugador (cabeza)
+  const playerPos = camera.getWorldPosition(new THREE.Vector3());
+
+  // --- Movimiento desktop ---
+  if (!renderer.xr.isPresenting) {
+    const speed = 3.2 * dt;
+    if (keyInput['KeyW'] || keyInput['ArrowUp']) {
+      const d = camera.getWorldDirection(new THREE.Vector3());
+      d.y = 0; d.normalize();
+      rig.position.addScaledVector(d, speed);
+    }
+    if (keyInput['KeyS'] || keyInput['ArrowDown']) {
+      const d = camera.getWorldDirection(new THREE.Vector3());
+      d.y = 0; d.normalize();
+      rig.position.addScaledVector(d, -speed);
+    }
+    if (keyInput['KeyA'] || keyInput['ArrowLeft']) {
+      const d = camera.getWorldDirection(new THREE.Vector3());
+      d.y = 0; d.normalize();
+      rig.position.x += -d.z * speed;
+      rig.position.z += d.x * speed;
+    }
+    if (keyInput['KeyD'] || keyInput['ArrowRight']) {
+      const d = camera.getWorldDirection(new THREE.Vector3());
+      d.y = 0; d.normalize();
+      rig.position.x += d.z * speed;
+      rig.position.z += -d.x * speed;
+    }
+  } else {
+    // Snap turn con thumbstick
+    snapTurnCooldown -= dt;
+    for (const c of controllers) {
+      const src = c.userData.inputSource;
+      if (!src || !src.gamepad) continue;
+      const axes = src.gamepad.axes;
+      if (axes.length < 3) continue;
+      const ax = Math.abs(axes[2]) > Math.abs(axes[0] || 0) ? axes[2] : axes[0];
+      if (Math.abs(ax) > 0.7 && snapTurnCooldown <= 0 && !c.userData.turning) {
+        rig.rotation.y += (ax > 0 ? -1 : 1) * Math.PI / 6;
+        snapTurnCooldown = 0.35;
+        c.userData.turning = true;
+      } else if (Math.abs(ax) < 0.3) {
+        c.userData.turning = false;
+      }
+    }
+  }
+
+  // --- Zonas de susto ---
+  for (const z of scareZones) {
+    if (z.done) continue;
+    const d = Math.hypot(playerPos.x - z.x, playerPos.z - z.z);
+    if (d < z.r) {
+      z.done = true;
+      spawnApparition();
+    }
+  }
+
+  // --- IA del monstruo ---
+  const mPos = monster.position;
+  const dToPlayer = new THREE.Vector2(mPos.x - playerPos.x, mPos.z - playerPos.z).length();
+
+  // Línea de visión
+  let hasLOS = false;
+  if (dToPlayer < 14) {
+    const dir = new THREE.Vector3(playerPos.x - mPos.x, 0, playerPos.z - mPos.z);
+    const dist = dir.length();
+    dir.normalize();
+    const ray = new THREE.Raycaster(
+      new THREE.Vector3(mPos.x, 1.5, mPos.z), dir, 0.1, dist - 0.4
+    );
+    hasLOS = ray.intersectObjects(walls).length === 0;
+  }
+
+  if (hasLOS && dToPlayer < 11) {
+    monsterState = 'chase';
+    lastSeen = t;
+  } else if (monsterState === 'chase' && t - lastSeen > 4) {
+    monsterState = 'patrol';
+  }
+
+  let target, speedM;
+  if (monsterState === 'chase') {
+    target = new THREE.Vector3(playerPos.x, 0, playerPos.z);
+    speedM = 3.4;
+  } else {
+    const wp = waypoints[wpIndex];
+    target = new THREE.Vector3(wp[0], 0, wp[1]);
+    speedM = 1.5;
+    if (mPos.distanceTo(target) < 0.5) wpIndex = (wpIndex + 1) % waypoints.length;
+  }
+  const mDir = target.clone().sub(mPos); mDir.y = 0;
+  const mLen = mDir.length();
+  if (mLen > 0.01) {
+    mDir.normalize();
+    const step = Math.min(speedM * dt, mLen);
+    monster.position.x += mDir.x * step;
+    monster.position.z += mDir.z * step;
+    monster.lookAt(target.x, monster.position.y, target.z);
+  }
+
+  // Gruñido por proximidad
+  const gVol = Math.max(0, 0.35 * (1 - dToPlayer / 14));
+  growlGain.gain.setTargetAtTime(gVol, audioCtx.currentTime, 0.1);
+  growlOsc.frequency.setTargetAtTime(monsterState === 'chase' ? 120 : 75,
+                                    audioCtx.currentTime, 0.2);
+
+  // Ataque
+  if (dToPlayer < 0.95) onPlayerCaught();
+
+  // Ray visible solo si apunta a algo útil
+  for (const c of controllers) {
+    if (!c.userData.ray) continue;
+    let hitColor = 0xffffff, hitLen = 5;
+    const key = getKeyHitFromController(c);
+    if (key) { hitColor = 0xffdd00; hitLen = 3; }
+    else {
+      const f = getFloorHitFromController(c);
+      if (f) {
+        hitColor = 0x66ffaa;
+        hitLen = new THREE.Vector3().setFromMatrixPosition(c.matrixWorld).distanceTo(f);
+      }
+    }
+    c.userData.ray.material.color.setHex(hitColor);
+    c.userData.ray.scale.z = hitLen;
+  }
+
+  renderer.render(scene, camera);
+}
+
+renderer.setAnimationLoop(update);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
